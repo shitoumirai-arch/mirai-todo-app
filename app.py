@@ -8,6 +8,19 @@ from google.oauth2.service_account import Credentials
 
 st.set_page_config(page_title="MIRAI ToDo管理", layout="wide")
 
+# 画面上部の余白を少し詰めて15行が1画面に収まりやすく調整
+st.markdown(
+    """
+    <style>
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 1.5rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 COLUMNS = [
     "id",
     "title",
@@ -244,8 +257,10 @@ if keyword.strip():
 
 st.caption(f"表示件数：{len(filtered)} 件 ／ 全登録件数：{len(df)} 件")
 
+# 15行分（ヘッダー38px + 35px×15行 ≒ 565px）をスクロールなしで表示
 edited_df = st.data_editor(
     filtered,
+    height=565,
     column_config={
         "id": st.column_config.TextColumn("ID", disabled=True, width="small"),
         "title": st.column_config.TextColumn("タイトル", width="large"),
