@@ -8,18 +8,12 @@ from google.oauth2.service_account import Credentials
 
 st.set_page_config(page_title="MIRAI ToDo管理", layout="wide")
 
-# 画面上部の余白調整 ＋ st.data_editor の全列（プルダウン・編集不可列含む）に行色を透過・統一適用するCSS
 st.markdown(
     """
     <style>
     .block-container {
         padding-top: 1.5rem;
         padding-bottom: 1.5rem;
-    }
-    /* st.data_editor のセル背景色が行全体に綺麗に広がるよう調整 */
-    [data-testid="stDataFrame"] td,
-    [data-testid="stDataFrame"] th {
-        background-clip: padding-box;
     }
     </style>
     """,
@@ -157,7 +151,6 @@ def generate_next_task(row: pd.Series) -> dict | None:
 
 
 def sort_by_due_date(df: pd.DataFrame) -> pd.DataFrame:
-    """期限昇順（空欄は後ろ）→ 予定日昇順（空欄は後ろ）で並び替え"""
     if df.empty:
         return df
     temp = df.copy()
@@ -317,18 +310,18 @@ def highlight_rows(row: pd.Series):
     if status == "完了":
         return [""] * len(row)
 
-    # 1. 期限切れを最優先で赤色表示
+    # 1. 期限切れ（赤系）
     if due != "" and due < today_str:
-        style = "background-color: #ffe6e6 !important; color: #990000 !important;"
-    # 2. 優先度「高」は薄いオレンジ系
+        style = "background-color: #ffe6e6; color: #990000;"
+    # 2. 優先度「高」（オレンジ系）
     elif priority == "高":
-        style = "background-color: #fff0e6 !important; color: #993300 !important;"
-    # 3. 優先度「中」は薄い黄色系
+        style = "background-color: #fff0e6; color: #993300;"
+    # 3. 優先度「中」（黄色系）
     elif priority == "中":
-        style = "background-color: #fffbe6 !important; color: #664d00 !important;"
-    # 4. 優先度「－」は淡いブルーグレー系
+        style = "background-color: #fffbe6; color: #664d00;"
+    # 4. 優先度「－」（ブルーグレー系）
     else:
-        style = "background-color: #f1f5f9 !important; color: #334155 !important;"
+        style = "background-color: #f1f5f9; color: #334155;"
 
     return [style] * len(row)
 
@@ -340,7 +333,7 @@ edited_df = st.data_editor(
     styled_filtered,
     height=565,
     column_config={
-        "id": st.column_config.TextColumn("ID", width="small"),
+        "id": st.column_config.TextColumn("ID", disabled=True, width="small"),
         "title": st.column_config.TextColumn("タイトル", width="large"),
         "planned_date": st.column_config.TextColumn("予定日", width="small"),
         "due_date": st.column_config.TextColumn("期限", width="small"),
@@ -348,10 +341,9 @@ edited_df = st.data_editor(
         "priority": st.column_config.SelectboxColumn("優先度", options=PRIORITY_OPTIONS, width="small"),
         "status": st.column_config.SelectboxColumn("状態", options=STATUS_OPTIONS, width="small"),
         "repeat_rule": st.column_config.SelectboxColumn("繰り返し", options=REPEAT_OPTIONS, width="small"),
-        "is_progress_task": st.column_config.TextColumn("進捗連動", width="small"),
-        "updated_at": st.column_config.TextColumn("更新日時", width="medium"),
+        "is_progress_task": st.column_config.TextColumn("進捗連動", disabled=True, width="small"),
+        "updated_at": st.column_config.TextColumn("更新日時", disabled=True, width="medium"),
     },
-    disabled=["id", "is_progress_task", "updated_at"],
     hide_index=True,
     num_rows="dynamic",
     use_container_width=True,
