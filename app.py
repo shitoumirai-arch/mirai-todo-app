@@ -1,5 +1,6 @@
 import datetime
 import calendar
+import re
 import uuid
 import pandas as pd
 import streamlit as st
@@ -48,17 +49,21 @@ STATUS_OPTIONS = [
 ]
 
 PRIORITY_OPTIONS = ["高", "中", "－"]
-REPEAT_OPTIONS = ["なし", "毎週", "毎月", "毎月10日", "毎月15日", "月末"]
+
+# なし・毎日・毎週・毎月・毎月1日～毎月31日
+REPEAT_OPTIONS = ["なし", "毎日", "毎週", "毎月"] + [f"毎月{d}日" for d in range(1, 32)]
 
 REPEAT_TO_JP = {
     "none": "なし",
+    "daily": "毎日",
     "weekly": "毎週",
     "monthly": "毎月",
-    "monthly_day:10": "毎月10日",
-    "monthly_day:15": "毎月15日",
-    "monthly_end": "月末",
+    "monthly_end": "毎月31日",
+    "月末": "毎月31日",
     "": "なし",
 }
+for d in range(1, 32):
+    REPEAT_TO_JP[f"monthly_day:{d}"] = f"毎月{d}日"
 
 PROGRESS_TO_JP = {
     "TRUE": "対象",
@@ -81,7 +86,7 @@ def normalize_progress_jp(val: str) -> str:
     return PROGRESS_TO_JP.get(s, s if s in ["対象", "対象外"] else "対象外")
 
 
-def add_months_safe(date_str: str, months: int, fixed_day: int | None = None, end_of_month: bool = False) -> str:
+def add_months_safe(date_str: str, months: int, fixed_day: int | None = None) -> str:
     if not date_str:
         return ""
     try:
@@ -91,12 +96,7 @@ def add_months_safe(date_str: str, months: int, fixed_day: int | None = None, en
     year = dt.year + (dt.month - 1 + months) // 12
     month = (dt.month - 1 + months) % 12 + 1
     max_day = calendar.monthrange(year, month)[1]
-    if end_of_month:
-        target_day = max_day
-    elif fixed_day is not None:
-        target_day = min(fixed_day, max_day)
-    else:
-        target_day = min(dt.day, max_day)
+    target_day = min(fixed_day if fixed_day is not None else dt.day, max_day)
     return datetime.date(year, month, target_day).strftime("%Y/%m/%d")
 
 
@@ -118,23 +118,23 @@ def generate_next_task(row: pd.Series) -> dict | None:
     now_str = datetime.datetime.now().strftime("%Y/%m/%d %H:%M")
     new_id = f"TD-{uuid.uuid4().hex[:6].upper()}"
 
-    if rule == "毎週":
+    if rule == "毎日":
+        next_planned = add_days_safe(str(row.get("planned_date", "")), 1)
+        next_due = add_days_safe(str(row.get("due_date", "")), 1)
+    elif rule == "毎週":
         next_planned = add_days_safe(str(row.get("planned_date", "")), 7)
         next_due = add_days_safe(str(row.get("due_date", "")), 7)
     elif rule == "毎月":
         next_planned = add_months_safe(str(row.get("planned_date", "")), 1)
         next_due = add_months_safe(str(row.get("due_date", "")), 1)
-    elif rule == "毎月10日":
-        next_planned = add_months_safe(str(row.get("planned_date", "")), 1, fixed_day=10)
-        next_due = add_months_safe(str(row.get("due_date", "")), 1, fixed_day=10)
-    elif rule == "毎月15日":
-        next_planned = add_months_safe(str(row.get("planned_date", "")), 1, fixed_day=15)
-        next_due = add_months_safe(str(row.get("due_date", "")), 1, fixed_day=15)
-    elif rule == "月末":
-        next_planned = add_months_safe(str(row.get("planned_date", "")), 1, end_of_month=True)
-        next_due = add_months_safe(str(row.get("due_date", "")), 1, end_of_month=True)
     else:
-        return None
+        m = re.fullmatch(r"毎月(\d{1,2})日", rule)
+        if m:
+            day_num = int(m.group(1))
+            next_planned = add_months_safe(str(row.get("planned_date", "")), 1, fixed_day=day_num)
+            next_due = add_months_safe(str(row.get("due_date", "")), 1, fixed_day=day_num)
+        else:
+            return None
 
     return {
         "id": new_id,
