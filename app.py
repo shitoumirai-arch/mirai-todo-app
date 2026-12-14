@@ -301,13 +301,17 @@ st.caption(
     + (f"（⚠️ 期限切れ：{overdue_count} 件）" if overdue_count > 0 else "")
 )
 
+# 左端に「完了」チェックボックス列を追加
+display_df = filtered.copy()
+display_df.insert(0, "is_done", display_df["status"] == "完了")
+
 
 def highlight_rows(row: pd.Series):
     due = str(row.get("due_date", "")).strip()
     status = str(row.get("status", "")).strip()
     priority = str(row.get("priority", "")).strip()
 
-    if status == "完了":
+    if status == "完了" or bool(row.get("is_done", False)):
         return [""] * len(row)
 
     # 1. 期限切れ（赤系）
@@ -326,13 +330,14 @@ def highlight_rows(row: pd.Series):
     return [style] * len(row)
 
 
-styled_filtered = filtered.style.apply(highlight_rows, axis=1)
+styled_filtered = display_df.style.apply(highlight_rows, axis=1)
 
 # 15行分（height=565）をスクロールなしで表示
 edited_df = st.data_editor(
     styled_filtered,
     height=565,
     column_config={
+        "is_done": st.column_config.CheckboxColumn("完了", default=False, width="small"),
         "id": st.column_config.TextColumn("ID", disabled=True, width="small"),
         "title": st.column_config.TextColumn("タイトル", width="large"),
         "planned_date": st.column_config.TextColumn("予定日", width="small"),
@@ -369,10 +374,16 @@ if st.button("変更をGoogleスプレッドシートに保存（繰り返し自
         else:
             prev_status = merged.loc[tid, "status"] if tid in merged.index else "未完了"
 
-        new_status = row["status"]
+        # 「完了」チェックボックスにチェックが入った場合は状態を「完了」にする
+        is_done_checked = bool(row.get("is_done", False))
+        new_status = "完了" if is_done_checked else row["status"]
+        # チェックを外して未完了に戻した場合の対応
+        if not is_done_checked and prev_status == "完了" and new_status == "完了":
+            new_status = "未完了"
 
-        row_dict = row.to_dict()
+        row_dict = {col: row[col] for col in COLUMNS}
         row_dict["id"] = tid
+        row_dict["status"] = new_status
         row_dict["updated_at"] = now_str
         merged.loc[tid] = row_dict
 
