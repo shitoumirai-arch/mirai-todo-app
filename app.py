@@ -226,9 +226,17 @@ with st.sidebar:
         new_title = st.text_input("タイトル *")
         col_p, col_d = st.columns(2)
         with col_p:
-            new_planned = st.text_input("予定日 (YYYY/MM/DD)", value=datetime.date.today().strftime("%Y/%m/%d"))
+            new_planned = st.date_input(
+                "予定日",
+                value=datetime.date.today(),
+                format="YYYY/MM/DD",
+            )
         with col_d:
-            new_due = st.text_input("期限 (YYYY/MM/DD)", value="")
+            new_due = st.date_input(
+                "期限（任意）",
+                value=None,
+                format="YYYY/MM/DD",
+            )
         col_pr, col_rp = st.columns(2)
         with col_pr:
             new_priority = st.selectbox("優先度", PRIORITY_OPTIONS, index=2)
@@ -237,13 +245,15 @@ with st.sidebar:
         submitted = st.form_submit_button("登録する")
         if submitted and new_title.strip():
             now_str = datetime.datetime.now().strftime("%Y/%m/%d %H:%M")
+            planned_str = new_planned.strftime("%Y/%m/%d") if new_planned else ""
+            due_str = new_due.strftime("%Y/%m/%d") if new_due else ""
             new_row = pd.DataFrame(
                 [
                     {
                         "id": f"TD-{uuid.uuid4().hex[:6].upper()}",
                         "title": new_title.strip(),
-                        "planned_date": new_planned.strip(),
-                        "due_date": new_due.strip(),
+                        "planned_date": planned_str,
+                        "due_date": due_str,
                         "category": "通常",
                         "priority": new_priority,
                         "status": "未完了",
@@ -294,15 +304,30 @@ st.caption(
 )
 
 
-def highlight_overdue(row: pd.Series):
+def highlight_rows(row: pd.Series):
     due = str(row.get("due_date", "")).strip()
     status = str(row.get("status", "")).strip()
-    if status != "完了" and due != "" and due < today_str:
+    priority = str(row.get("priority", "")).strip()
+
+    if status == "完了":
+        return [""] * len(row)
+
+    # 1. 期限切れを最優先で赤色表示
+    if due != "" and due < today_str:
         return ["background-color: #ffe6e6; color: #990000;"] * len(row)
+
+    # 2. 優先度「高」は薄いオレンジ系
+    if priority == "高":
+        return ["background-color: #fff0e6; color: #993300;"] * len(row)
+
+    # 3. 優先度「中」は薄い黄色系
+    if priority == "中":
+        return ["background-color: #fffbe6; color: #664d00;"] * len(row)
+
     return [""] * len(row)
 
 
-styled_filtered = filtered.style.apply(highlight_overdue, axis=1)
+styled_filtered = filtered.style.apply(highlight_rows, axis=1)
 
 # 15行分（height=565）をスクロールなしで表示
 edited_df = st.data_editor(
