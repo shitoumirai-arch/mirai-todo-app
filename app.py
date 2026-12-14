@@ -8,7 +8,7 @@ from google.oauth2.service_account import Credentials
 
 st.set_page_config(page_title="MIRAI ToDo管理", layout="wide")
 
-# 画面上部の余白を少し詰めて15行が1画面に収まりやすく調整
+# 画面上部の余白を詰めて15行が1画面に収まりやすく調整
 st.markdown(
     """
     <style>
@@ -49,13 +49,15 @@ STATUS_OPTIONS = [
 ]
 
 PRIORITY_OPTIONS = ["高", "中", "－"]
-REPEAT_OPTIONS = ["なし", "毎週", "毎月", "毎月15日"]
+REPEAT_OPTIONS = ["なし", "毎週", "毎月", "毎月10日", "毎月15日", "月末"]
 
 REPEAT_TO_JP = {
     "none": "なし",
     "weekly": "毎週",
     "monthly": "毎月",
+    "monthly_day:10": "毎月10日",
     "monthly_day:15": "毎月15日",
+    "monthly_end": "月末",
     "": "なし",
 }
 
@@ -80,7 +82,7 @@ def normalize_progress_jp(val: str) -> str:
     return PROGRESS_TO_JP.get(s, s if s in ["対象", "対象外"] else "対象外")
 
 
-def add_months_safe(date_str: str, months: int, fixed_day: int | None = None) -> str:
+def add_months_safe(date_str: str, months: int, fixed_day: int | None = None, end_of_month: bool = False) -> str:
     if not date_str:
         return ""
     try:
@@ -90,7 +92,12 @@ def add_months_safe(date_str: str, months: int, fixed_day: int | None = None) ->
     year = dt.year + (dt.month - 1 + months) // 12
     month = (dt.month - 1 + months) % 12 + 1
     max_day = calendar.monthrange(year, month)[1]
-    target_day = min(fixed_day if fixed_day else dt.day, max_day)
+    if end_of_month:
+        target_day = max_day
+    elif fixed_day is not None:
+        target_day = min(fixed_day, max_day)
+    else:
+        target_day = min(dt.day, max_day)
     return datetime.date(year, month, target_day).strftime("%Y/%m/%d")
 
 
@@ -118,9 +125,15 @@ def generate_next_task(row: pd.Series) -> dict | None:
     elif rule == "毎月":
         next_planned = add_months_safe(str(row.get("planned_date", "")), 1)
         next_due = add_months_safe(str(row.get("due_date", "")), 1)
+    elif rule == "毎月10日":
+        next_planned = add_months_safe(str(row.get("planned_date", "")), 1, fixed_day=10)
+        next_due = add_months_safe(str(row.get("due_date", "")), 1, fixed_day=10)
     elif rule == "毎月15日":
         next_planned = add_months_safe(str(row.get("planned_date", "")), 1, fixed_day=15)
         next_due = add_months_safe(str(row.get("due_date", "")), 1, fixed_day=15)
+    elif rule == "月末":
+        next_planned = add_months_safe(str(row.get("planned_date", "")), 1, end_of_month=True)
+        next_due = add_months_safe(str(row.get("due_date", "")), 1, end_of_month=True)
     else:
         return None
 
@@ -136,6 +149,17 @@ def generate_next_task(row: pd.Series) -> dict | None:
         "is_progress_task": "対象外",
         "updated_at": now_str,
     }
+
+
+def sort_by_due_date(df: pd.DataFrame) -> pd.DataFrame:
+    """期限昇順（空欄は後ろ）→ 予定日昇順（空欄は後ろ）で並び替え"""
+    if df.empty:
+        return df
+    temp = df.copy()
+    temp["_due_sort"] = temp["due_date"].apply(lambda x: x.strip() if str(x).strip() else "9999/12/31")
+    temp["_plan_sort"] = temp["planned_date"].apply(lambda x: x.strip() if str(x).strip() else "9999/12/31")
+    temp = temp.sort_values(by=["_due_sort", "_plan_sort", "id"], ascending=[True, True, True])
+    return temp.drop(columns=["_due_sort", "_plan_sort"]).reset_index(drop=True)
 
 
 @st.cache_resource
@@ -163,12 +187,12 @@ def load_data(ws) -> pd.DataFrame:
     df = df[COLUMNS].astype(str)
     df["repeat_rule"] = df["repeat_rule"].apply(normalize_repeat_jp)
     df["is_progress_task"] = df["is_progress_task"].apply(normalize_progress_jp)
-    return df
+    return sort_by_due_date(df)
 
 
 def save_data(ws, df: pd.DataFrame):
-    clean_df = df[COLUMNS].fillna("")
-    values = [COLUMNS] + clean_df.values.tolist()
+    sorted_df = sort_by_due_date(df[COLUMNS].fillna(""))
+    values = [COLUMNS] + sorted_df.values.tolist()
     ws.clear()
     ws.update(values)
     st.cache_data.clear()
@@ -255,11 +279,34 @@ elif date_filter == "高優先度のみ":
 if keyword.strip():
     filtered = filtered[filtered["title"].str.contains(keyword.strip(), case=False, na=False)]
 
-st.caption(f"表示件数：{len(filtered)} 件 ／ 全登録件数：{len(df)} 件")
+filtered = sort_by_due_date(filtered)
 
-# 15行分（ヘッダー38px + 35px×15行 ≒ 565px）をスクロールなしで表示
+overdue_count = len(
+    filtered[
+        (filtered["status"] != "完了")
+        & (filtered["due_date"].str.strip() != "")
+        & (filtered["due_date"].str.strip() < today_str)
+    ]
+)
+st.caption(
+    f"表示件数：{len(filtered)} 件 ／ 全登録件数：{len(df)} 件"
+    + (f"（⚠️ 期限切れ：{overdue_count} 件）" if overdue_count > 0 else "")
+)
+
+
+def highlight_overdue(row: pd.Series):
+    due = str(row.get("due_date", "")).strip()
+    status = str(row.get("status", "")).strip()
+    if status != "完了" and due != "" and due < today_str:
+        return ["background-color: #ffe6e6; color: #990000;"] * len(row)
+    return [""] * len(row)
+
+
+styled_filtered = filtered.style.apply(highlight_overdue, axis=1)
+
+# 15行分（height=565）をスクロールなしで表示
 edited_df = st.data_editor(
-    filtered,
+    styled_filtered,
     height=565,
     column_config={
         "id": st.column_config.TextColumn("ID", disabled=True, width="small"),
@@ -283,12 +330,25 @@ if st.button("変更をGoogleスプレッドシートに保存（繰り返し自
     merged = df.set_index("id")
     spawned_rows = []
 
+    # 画面上で削除された行を検知して反映
+    edited_ids = set(edited_df["id"].dropna().astype(str))
+    original_filtered_ids = set(filtered["id"].dropna().astype(str))
+    deleted_ids = original_filtered_ids - edited_ids
+    if deleted_ids:
+        merged = merged.drop(index=list(deleted_ids), errors="ignore")
+
     for _, row in edited_df.iterrows():
-        tid = row["id"]
-        prev_status = merged.loc[tid, "status"] if tid in merged.index else "未完了"
+        tid = str(row.get("id", "")).strip()
+        if not tid or tid == "None":
+            tid = f"TD-{uuid.uuid4().hex[:6].upper()}"
+            prev_status = "未完了"
+        else:
+            prev_status = merged.loc[tid, "status"] if tid in merged.index else "未完了"
+
         new_status = row["status"]
 
         row_dict = row.to_dict()
+        row_dict["id"] = tid
         row_dict["updated_at"] = now_str
         merged.loc[tid] = row_dict
 
