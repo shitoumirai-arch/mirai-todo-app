@@ -36,7 +36,35 @@ STATUS_OPTIONS = [
 ]
 
 PRIORITY_OPTIONS = ["高", "中", "－"]
-REPEAT_OPTIONS = ["none", "weekly", "monthly", "monthly_day:15"]
+REPEAT_OPTIONS = ["なし", "毎週", "毎月", "毎月15日"]
+
+REPEAT_TO_JP = {
+    "none": "なし",
+    "weekly": "毎週",
+    "monthly": "毎月",
+    "monthly_day:15": "毎月15日",
+    "": "なし",
+}
+
+PROGRESS_TO_JP = {
+    "TRUE": "対象",
+    "true": "対象",
+    "True": "対象",
+    "FALSE": "対象外",
+    "false": "対象外",
+    "False": "対象外",
+    "": "対象外",
+}
+
+
+def normalize_repeat_jp(val: str) -> str:
+    s = str(val).strip()
+    return REPEAT_TO_JP.get(s, s if s in REPEAT_OPTIONS else "なし")
+
+
+def normalize_progress_jp(val: str) -> str:
+    s = str(val).strip()
+    return PROGRESS_TO_JP.get(s, s if s in ["対象", "対象外"] else "対象外")
 
 
 def add_months_safe(date_str: str, months: int, fixed_day: int | None = None) -> str:
@@ -64,23 +92,22 @@ def add_days_safe(date_str: str, days: int) -> str:
 
 
 def generate_next_task(row: pd.Series) -> dict | None:
-    rule = str(row.get("repeat_rule", "none")).strip()
-    if not rule or rule == "none":
+    rule = normalize_repeat_jp(row.get("repeat_rule", "なし"))
+    if not rule or rule == "なし":
         return None
 
     now_str = datetime.datetime.now().strftime("%Y/%m/%d %H:%M")
     new_id = f"TD-{uuid.uuid4().hex[:6].upper()}"
 
-    if rule == "weekly":
+    if rule == "毎週":
         next_planned = add_days_safe(str(row.get("planned_date", "")), 7)
         next_due = add_days_safe(str(row.get("due_date", "")), 7)
-    elif rule == "monthly":
+    elif rule == "毎月":
         next_planned = add_months_safe(str(row.get("planned_date", "")), 1)
         next_due = add_months_safe(str(row.get("due_date", "")), 1)
-    elif rule.startswith("monthly_day:"):
-        day_num = int(rule.split(":")[1])
-        next_planned = add_months_safe(str(row.get("planned_date", "")), 1, fixed_day=day_num)
-        next_due = add_months_safe(str(row.get("due_date", "")), 1, fixed_day=day_num)
+    elif rule == "毎月15日":
+        next_planned = add_months_safe(str(row.get("planned_date", "")), 1, fixed_day=15)
+        next_due = add_months_safe(str(row.get("due_date", "")), 1, fixed_day=15)
     else:
         return None
 
@@ -93,7 +120,7 @@ def generate_next_task(row: pd.Series) -> dict | None:
         "priority": row.get("priority", "－"),
         "status": "未完了",
         "repeat_rule": rule,
-        "is_progress_task": "FALSE",
+        "is_progress_task": "対象外",
         "updated_at": now_str,
     }
 
@@ -120,7 +147,10 @@ def load_data(ws) -> pd.DataFrame:
     for col in COLUMNS:
         if col not in df.columns:
             df[col] = ""
-    return df[COLUMNS].astype(str)
+    df = df[COLUMNS].astype(str)
+    df["repeat_rule"] = df["repeat_rule"].apply(normalize_repeat_jp)
+    df["is_progress_task"] = df["is_progress_task"].apply(normalize_progress_jp)
+    return df
 
 
 def save_data(ws, df: pd.DataFrame):
@@ -181,7 +211,7 @@ with st.sidebar:
                         "priority": new_priority,
                         "status": "未完了",
                         "repeat_rule": new_repeat,
-                        "is_progress_task": "FALSE",
+                        "is_progress_task": "対象外",
                         "updated_at": now_str,
                     }
                 ]
@@ -199,7 +229,7 @@ elif view_mode == "完了のみ":
     filtered = filtered[filtered["status"] == "完了"]
 
 if not show_progress:
-    filtered = filtered[filtered["is_progress_task"].str.upper() != "TRUE"]
+    filtered = filtered[filtered["is_progress_task"] != "対象"]
 
 today_str = datetime.date.today().strftime("%Y/%m/%d")
 if date_filter == "期限遅れ（今日より前）":
