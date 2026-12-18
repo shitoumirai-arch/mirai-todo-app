@@ -5,6 +5,7 @@ import uuid
 import pandas as pd
 import streamlit as st
 import gspread
+import jpholiday
 from google.oauth2.service_account import Credentials
 
 st.set_page_config(page_title="MIRAI ToDo管理", layout="wide")
@@ -110,6 +111,22 @@ def add_days_safe(date_str: str, days: int) -> str:
         return date_str
 
 
+def add_business_days_safe(date_str: str, days: int = 1) -> str:
+    """土日・日本の祝日をスキップして次の平日（営業日）を返す"""
+    if not date_str:
+        return ""
+    try:
+        dt = datetime.datetime.strptime(date_str.strip(), "%Y/%m/%d").date()
+    except ValueError:
+        return date_str
+    added = 0
+    while added < days:
+        dt += datetime.timedelta(days=1)
+        if dt.weekday() < 5 and not jpholiday.is_holiday(dt):
+            added += 1
+    return dt.strftime("%Y/%m/%d")
+
+
 def generate_next_task(row: pd.Series) -> dict | None:
     rule = normalize_repeat_jp(row.get("repeat_rule", "なし"))
     if not rule or rule == "なし":
@@ -119,8 +136,8 @@ def generate_next_task(row: pd.Series) -> dict | None:
     new_id = f"TD-{uuid.uuid4().hex[:6].upper()}"
 
     if rule == "毎日":
-        next_planned = add_days_safe(str(row.get("planned_date", "")), 1)
-        next_due = add_days_safe(str(row.get("due_date", "")), 1)
+        next_planned = add_business_days_safe(str(row.get("planned_date", "")), 1)
+        next_due = add_business_days_safe(str(row.get("due_date", "")), 1)
     elif rule == "毎週":
         next_planned = add_days_safe(str(row.get("planned_date", "")), 7)
         next_due = add_days_safe(str(row.get("due_date", "")), 7)
@@ -263,7 +280,7 @@ with st.sidebar:
             )
             updated_df = pd.concat([new_row, df], ignore_index=True)
             save_data(ws, updated_df)
-            st.success("追加しました")
+            st.toast("新規ToDoを登録しました", icon="✅")
             st.rerun()
 
 # フィルタリング
@@ -299,6 +316,7 @@ overdue_count = len(
 st.caption(
     f"表示件数：{len(filtered)} 件 ／ 全登録件数：{len(df)} 件"
     + (f"（⚠️ 期限切れ：{overdue_count} 件）" if overdue_count > 0 else "")
+    + " ｜ 💡 左端「完了」チェックで即保存＆リストから消去"
 )
 
 # 左端に「完了」チェックボックス列を追加
@@ -354,19 +372,20 @@ edited_df = st.data_editor(
     use_container_width=True,
 )
 
-if st.button("変更をGoogleスプレッドシートに保存（繰り返し自動生成）", type="primary"):
+
+def commit_changes(base_df: pd.DataFrame, current_filtered: pd.DataFrame, edited: pd.DataFrame):
     now_str = datetime.datetime.now().strftime("%Y/%m/%d %H:%M")
-    merged = df.set_index("id")
+    merged = base_df.set_index("id")
     spawned_rows = []
 
     # 画面上で削除された行を検知して反映
-    edited_ids = set(edited_df["id"].dropna().astype(str))
-    original_filtered_ids = set(filtered["id"].dropna().astype(str))
+    edited_ids = set(edited["id"].dropna().astype(str))
+    original_filtered_ids = set(current_filtered["id"].dropna().astype(str))
     deleted_ids = original_filtered_ids - edited_ids
     if deleted_ids:
         merged = merged.drop(index=list(deleted_ids), errors="ignore")
 
-    for _, row in edited_df.iterrows():
+    for _, row in edited.iterrows():
         tid = str(row.get("id", "")).strip()
         if not tid or tid == "None":
             tid = f"TD-{uuid.uuid4().hex[:6].upper()}"
@@ -399,8 +418,38 @@ if st.button("変更をGoogleスプレッドシートに保存（繰り返し自
         result_df = pd.concat([spawn_df, result_df], ignore_index=True)
 
     save_data(ws, result_df)
-    if spawned_rows:
-        st.success(f"保存完了！繰り返しタスクを {len(spawned_rows)} 件、次回日程で自動生成しました。")
+    return len(spawned_rows)
+
+
+# 「完了」チェックボックスが切り替えられたか、または「状態」が「完了」に変更されたかを自動検知
+initial_done_series = display_df["is_done"].reset_index(drop=True)
+edited_done_series = edited_df["is_done"].fillna(False).astype(bool).reset_index(drop=True)
+
+has_done_toggle = (
+    len(initial_done_series) == len(edited_done_series)
+    and not initial_done_series.equals(edited_done_series)
+)
+
+has_status_completed = (
+    len(display_df) == len(edited_df)
+    and (
+        (display_df["status"].reset_index(drop=True) != "完了")
+        & (edited_df["status"].reset_index(drop=True) == "完了")
+    ).any()
+)
+
+if has_done_toggle or has_status_completed:
+    spawn_count = commit_changes(df, filtered, edited_df)
+    if spawn_count > 0:
+        st.toast(f"完了保存＆繰り返しタスクを {spawn_count} 件生成しました", icon="🔄")
     else:
-        st.success("保存完了！")
+        st.toast("タスクを完了し、リストから消去しました", icon="✅")
+    st.rerun()
+
+if st.button("タイトル・日付・繰り返し等の編集を保存", type="primary"):
+    spawn_count = commit_changes(df, filtered, edited_df)
+    if spawn_count > 0:
+        st.success(f"保存完了！繰り返しタスクを {spawn_count} 件、次回日程で自動生成しました。")
+    else:
+        st.success("編集内容を保存しました！")
     st.rerun()
